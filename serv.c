@@ -10,17 +10,15 @@
 
 #define PORT 9001
 #define ACK "ACK"
+#define MAX_BUFFER_SIZE 1024
 
-// --- GLOBAL VARIABLES (Accessible by the signal handler) ---
+// GLOBAL VARIABLES (Accessible by the signal handler)
 list_t *mylist = NULL;
 int servSockD = -1; 
 int clientSocket = -1;
-// -----------------------------------------------------------
 
-// --- SIGNAL HANDLER FUNCTION for graceful shutdown (Ctrl+C) ---
-void handle_sigint(int sig) {
-    printf("\n\n*** SIGINT received. Shutting down server gracefully... ***\n");
-
+// GRACEFUL SHUTDOWN
+void graceful_shutdown() {
     // 1. Deallocate the linked list
     if (mylist != NULL) {
         list_free(mylist);
@@ -40,26 +38,31 @@ void handle_sigint(int sig) {
     // 3. Terminate the process
     exit(0);
 }
-// -------------------------------------------------------------
+
+// SIGNAL HANDLER FUNCTION for graceful shutdown (Ctrl+C)
+void handle_sigint(int sig) {
+    printf("\n\n*** SIGINT received. Shutting down server gracefully... ***\n");
+    graceful_shutdown();
+}
+
 
 int main (int argc, char const* argv[]) {
 
      int n, val, idx; 
 
  // string store data to recv/send to/from client 
- char buf[1024];
- char sbuf[1024];
+ char buf[MAX_BUFFER_SIZE];
+ char sbuf[MAX_BUFFER_SIZE];
  char* token;
 
- // define server address 
+  // define server address 
   struct sockaddr_in servAddr; 
 
-  // --- Register Signal Handler ---
+  // Register Signal Handler
   signal(SIGINT, handle_sigint);
   printf("Server running on port %d. Press Ctrl+C to shut down gracefully.\n", PORT);
-    // ---------------------------------
 
- // create server socket and assign to global variable
+  // create server socket and assign to global variable
   servSockD = socket(AF_INET, SOCK_STREAM, 0);
     if (servSockD < 0) {
         perror("Socket creation failed");
@@ -70,7 +73,7 @@ int main (int argc, char const* argv[]) {
     setsockopt(servSockD, SOL_SOCKET, SO_REUSEADDR | SO_REUSEPORT, &opt, sizeof(opt));
 
 
- servAddr.sin_family = AF_INET; 
+  servAddr.sin_family = AF_INET; 
   servAddr.sin_port = htons(PORT); 
   servAddr.sin_addr.s_addr = INADDR_ANY; 
 
@@ -83,11 +86,11 @@ int main (int argc, char const* argv[]) {
 
      // listen for connections 
      listen(servSockD, 1); 
-    printf("Waiting for client connection...\n");
+     printf("Waiting for client connection...\n");
 
      // integer to hold client socket, assigned to global variable
      clientSocket = accept(servSockD, NULL, NULL); 
-    if (clientSocket < 0) {
+     if (clientSocket < 0) {
         perror("Accept failed");
         close(servSockD);
         exit(1);
@@ -97,53 +100,26 @@ int main (int argc, char const* argv[]) {
  mylist = list_alloc();
  // create the list, assigned to global variable
 
-/*int main(int argc, char const* argv[]) 
-{ 
-  
-	  int n, val, idx;
-    // create server socket similar to what was done in 
-    // client program 
-    int servSockD = socket(AF_INET, SOCK_STREAM, 0); 
-  
-    // string store data to recv/send to/from client 
-    char buf[1024];
-		char sbuf[1024];
-    char* token;
-
-    // define server address 
-    struct sockaddr_in servAddr; 
-  
-	  // list
-		list_t *mylist;
-
-
-    servAddr.sin_family = AF_INET; 
-    servAddr.sin_port = htons(PORT); 
-    servAddr.sin_addr.s_addr = INADDR_ANY; 
-  
-    // bind socket to the specified IP and port 
-    bind(servSockD, (struct sockaddr*)&servAddr, 
-         sizeof(servAddr)); 
-  
-    // listen for connections 
-    listen(servSockD, 1); 
-  
-    // integer to hold client socket. 
-    int clientSocket = accept(servSockD, NULL, NULL); 
-
-    mylist = list_alloc();  // create the list */
-
     while(1){
+        memset(sbuf, '\0', MAX_BUFFER_SIZE);
+        
         // recvs messages from client socket 
-        n = recv(clientSocket, buf, sizeof(buf), 0);
-				buf[n] = '\0';
+        n = recv(clientSocket, buf, sizeof(buf) - 1, 0); // leave space for null terminator
+        buf[n] = '\0';
 
-        if(n > 0){
-            token = strtok(buf, " ");
+        if (n <= 0) {
+             printf("Client disconnected or error occurred.\n");
+             graceful_shutdown();
+        }
+        
+        token = strtok(buf, " \n");
+        
+        if (token == NULL) {
+            continue;
+        }
     
 						if(strcmp(token,"exit") == 0){
-							  list_free(mylist);
-							  exit(1);
+							  graceful_shutdown();
 						}
 						else if(strcmp(token,"get_length") == 0){
 								// Make a Call
@@ -151,38 +127,67 @@ int main (int argc, char const* argv[]) {
 								sprintf(sbuf,"%s%d", "Length = ", val);
 						}
 						else if(strcmp(token,"add_front") == 0){
-							  token = strtok(NULL, " ");  // get next token (value)
-								val = atoi(token);
-								// Make a Call
-								sprintf(sbuf,"%s%d", ACK, val);
-								list_add_to_front(mylist,val);
+							  token = strtok(NULL, " \n");  // get next token (value)
+                if (token != NULL) {
+                val = atoi(token);
+                list_add_to_front(mylist, val);
+                sprintf(sbuf,"%s %d", ACK, val);
+                } else {
+                sprintf(sbuf, "ERROR: Missing value for add_front");
+                }
 						}
 						else if(strcmp(token,"remove_position") == 0){
-							  token = strtok(NULL, " ");
-								idx = atoi(token);
-								// Make a Call
-								val = list_remove_at_index(mylist,idx);
-								sprintf(sbuf,"%s%d", ACK, val);
+							  token = strtok(NULL, " \n");
+                if (token != NULL) {
+                    idx = atoi(token);
+                    val = list_remove_at_index(mylist, idx);
+                    if (val != -1) {
+                        sprintf(sbuf,"REMOVED %d from index %d", val, idx);
+                    } else {
+                        sprintf(sbuf,"ERROR: Invalid index or list is empty");
+                    }
+                } else {
+                    sprintf(sbuf, "ERROR: Missing index for remove_position");
+                }
 						}
 						else if(strcmp(token,"print") == 0){
-							  sprintf(sbuf,"%s", listToString(mylist));
-						}
-						// ADD THE OTHER OPERATIONS
+            char *listStr = listToString(mylist);
+            // Ensures memory is freed and handle broken listToString (if it returns NULL)
+            if (listStr) {
+                sprintf(sbuf, "LIST: %s", listStr);
+                free(listStr); 
+            } else {
+                sprintf(sbuf, "ERROR: Could not retrieve list content.");
+            }
+        }
+
 						// Add to back
             else if(strcmp(token,"add_back") == 0){
-								token = strtok(NULL, " ");  // get value
-              	val = atoi(token);
-              	list_add_to_back(mylist,val);
-                sprintf(sbuf,"%s%d", "ACK ", val);
+                token = strtok(NULL, " \n"); // get value
+                if (token != NULL) {
+                    val = atoi(token);
+                    list_add_to_back(mylist,val);
+                    sprintf(sbuf,"%s %d", ACK, val);
+                } else {
+                    sprintf(sbuf, "ERROR: Missing value for add_back");
+                }
             }
-            // Insert at index
-            else if(strcmp(token,"add_index") == 0){
-            		token = strtok(NULL, " ");  // get value
-                val = atoi(token);
-                token = strtok(NULL, " ");  // get index
-                idx = atoi(token);
-                list_add_at_index(mylist,val,idx);
-                sprintf(sbuf,"%s%d at %d", "ACK ", val, idx);
+            // Insert at position
+            else if(strcmp(token,"add_position") == 0){
+                token = strtok(NULL, " \n");  // get value
+                if (token != NULL) {
+                    val = atoi(token);
+                    token = strtok(NULL, " \n");  // get index
+                    if (token != NULL) {
+                        idx = atoi(token);
+                        list_add_at_index(mylist, val, idx);
+                        sprintf(sbuf,"%s %d at index %d", ACK, val, idx);
+                    } else {
+                        sprintf(sbuf, "ERROR: Missing index for add_position");
+                    }
+                } else {
+                    sprintf(sbuf, "ERROR: Missing value/index for add_position");
+                }
             }
             // Remove from front
             else if(strcmp(token,"remove_front") == 0){
@@ -210,25 +215,33 @@ int main (int argc, char const* argv[]) {
                 sprintf(sbuf,"%s%d: %s", "Value ", val, found ? "TRUE" : "FALSE");
             }
             // Return element at index
-            else if(strcmp(token,"get_elem") == 0){
-                token = strtok(NULL, " ");  // get index
-                idx = atoi(token);
-                val = list_get_elem_at(mylist,idx);
-                if (val != -1) { // Assuming -1 for get_elem_at means failure
-										sprintf(sbuf,"%s%d", "ELEM ", val);
+            else if(strcmp(token,"get") == 0){
+                token = strtok(NULL, " \n");  // get index
+                if (token != NULL) {
+                    idx = atoi(token);
+                    val = list_get_elem_at(mylist,idx);
+                    if (val != -1) { 
+                        sprintf(sbuf,"ELEM at index %d is %d", idx, val);
+                    } else {
+                        sprintf(sbuf,"ERROR: Index %d out of bounds", idx);
+                    }
                 } else {
-                    sprintf(sbuf,"%s", "ERROR: Index out of bounds");
+                    sprintf(sbuf, "ERROR: Missing index for get");
                 }
             }
             // Return index of element
             else if(strcmp(token,"get_index_of") == 0){
-                token = strtok(NULL, " ");  // get value
-                val = atoi(token);
-                idx = list_get_index_of(mylist,val);
-                if (idx != -1) {
-                    sprintf(sbuf,"%s%d", "INDEX ", idx);
+                token = strtok(NULL, " \n");  // get value
+                if (token != NULL) { // FIX: Input sanitation check
+                    val = atoi(token);
+                    idx = list_get_index_of(mylist,val);
+                    if (idx != -1) {
+                        sprintf(sbuf,"INDEX of %d is %d", val, idx);
+                    } else {
+                        sprintf(sbuf,"NOT FOUND: Value %d is not in list", val);
+                    }
                 } else {
-                    sprintf(sbuf,"%s", "NOT FOUND");
+                    sprintf(sbuf, "ERROR: Missing value for get_index_of");
                 }
             }
             else {
@@ -236,10 +249,8 @@ int main (int argc, char const* argv[]) {
             }
 
 
-                // send's messages to client socket 
-            send(clientSocket, sbuf, sizeof(sbuf), 0);
-        }
-				memset(buf, '\0', 1024);
+            // Send only the bytes actually written to sbuf (strlen(sbuf))
+            send(clientSocket, sbuf, strlen(sbuf), 0);
     }
   
     return 0; 

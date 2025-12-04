@@ -131,9 +131,49 @@ int list_get_index_of(list_t *l, elem value) {
         idx++;
     }
     return -1;
+    }
+
+    if (!l || !l->head) {
+        // Return a string containing "[]" for an empty list
+        char *str = (char *)malloc(3);
+        if (str) strcpy(str, "[]");
+        return str;
+    }
+
+    // Rough size estimate: length * (max digits in int + comma + space) + brackets + null terminator
+    int len = list_length(l);
+    // Allocate buffer large enough for the string. 15 is a safe upper limit for int representation + separator.
+    int est_size = len * 15 + 3; 
+    char *result = (char *)malloc(est_size);
+    if (!result) return NULL; 
+    
+    // Start the string with the opening bracket
+    result[0] = '\0'; // Initialize as empty string
+    strcat(result, "[");
+
+    node_t *current = l->head;
+    char buffer[20]; // Temp buffer for integer to string conversion
+
+    while (current != NULL) {
+        // Convert integer value to string
+        snprintf(buffer, sizeof(buffer), "%d", current->value);
+        
+        // FIX: Concatenate the formatted value (in 'buffer') onto the main result string
+        strcat(result, buffer); 
+
+        // Add separator if it's not the last element
+        if (current->next != NULL) {
+            strcat(result, ", ");
+        }
+        current = current->next;
+    }
+
+    // End with ']'
+    strcat(result, "]");
+    return result;
 }
 
-char* listToString(list_t *l) {
+/*char* listToString(list_t *l) {
     static char buf[1024];
     buf[0] = '\0';
     node_t *curr = l->head;
